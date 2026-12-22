@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>SteamPY Token 设置</title>
+<style>
+  body {
+    margin: 0;
+    padding-top: 10px;
+    background: #192f42;
+    color-scheme: dark;
+    color: #edf7ff;
+    font: 13px/20px 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  }
+  div { display: flex; align-items: center; gap: 8px }
+  div + div { margin-top: 7px }
+  span { color: #ffce7d; font-size: 12px }
+  #open { margin-left: auto; text-decoration: none }
+  input, button { font: inherit; border: 0; border-radius: 3px }
+  input {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 8px;
+    border: 1px solid #47677f;
+    background: #0f2131;
+    color: inherit;
+  }
+  input::placeholder { color: #8baabd }
+  input.expired::placeholder { color: #ffce7d }
+  input:focus { outline: none; border-color: #7bd6ff }
+  a, button { color: #7bd6ff; background: none; padding: 0; cursor: pointer }
+  #save { background: #296990; color: white; padding: 6px 14px }
+  a:hover, button:hover { filter: brightness(1.2) }
+  button:disabled { opacity: .6; cursor: default }
+</style>
+<div>
+  <label for="token">SteamPY Token</label>
+  <span role="status"></span>
+  <a id="open" href="https://steampy.com/cdKey/cdKey" target="_blank" rel="noopener noreferrer" title="在新窗口打开 SteamPY">获取</a>
+  <button id="clear" hidden>清除</button>
+</div>
+<div>
+  <input id="token" type="password" autocomplete="off" placeholder="选填" spellcheck="false">
+  <button id="save" disabled>保存</button>
+</div>
+<script src="token.js"></script>
+</html>

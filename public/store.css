@@ -1,0 +1,37 @@
+/* Move the native inter-card gap below the attached wishlist footer. */
+:has(+ [data-pylp-wishlist]:not([data-pylp-inline])) {
+  margin-bottom: 0 !important;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+[data-pylp-wishlist]:not([data-pylp-inline]) {
+  display: block;
+  position: relative;
+  z-index: 2;
+  /* A bottom margin collapses out of Steam's measured virtual row. */
+  padding-bottom: var(--item-gap, 10px);
+}
+[data-pylp-inline] {
+  position: absolute;
+  z-index: 2;
+  top: var(--pylp-top);
+  right: var(--pylp-right);
+  width: var(--pylp-width);
+  height: var(--pylp-height);
+}
+/* Only touch a purchase block when its adjacent PY panel is visible. */
+.game_area_purchase_game:has(+ [data-pylp-joined]) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  margin-bottom: 0;
+}
+.game_area_purchase_game:has(+ [data-pylp-joined]) .game_purchase_action {
+  z-index: 2;
+}
+/* Steam's desktop cart straddles the lower edge of the purchase block.
+   On narrow screens it is already inside the block. */
+@media (min-width: 501px) {
+  .game_area_purchase_game:has(.game_purchase_action) + [data-pylp-joined] {
+    --pylp-cart-overhang: 17px;
+  }
+}
