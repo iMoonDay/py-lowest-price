@@ -4,9 +4,18 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to publish
+        required: true
+        type: string
 
 permissions:
   contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   build:
@@ -15,6 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
@@ -27,11 +38,14 @@ jobs:
           const assert = require('node:assert/strict')
           const lock = require('./package-lock.json')
           const version = require('./public/manifest.json').version
-          assert.equal(process.env.GITHUB_REF_NAME, 'v' + version)
+          assert.match(version, /^\d+\.\d+\.\d+$/)
+          assert.equal(process.env.RELEASE_TAG, 'v' + version)
           assert.equal(require('./package.json').version, version)
           assert.equal(lock.version, version)
           assert.equal(lock.packages[''].version, version)
           NODE
+          git for-each-ref --format='%(contents)' "refs/tags/$RELEASE_TAG" > release-notes.md
+          test -s release-notes.md
       - run: npm ci
       - run: npm test
       - run: npm run package
@@ -39,7 +53,9 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: extension
-          path: py-lowest-price.zip
+          path: |
+            py-lowest-price.zip
+            release-notes.md
           if-no-files-found: error
           retention-days: 1
 
@@ -57,6 +73,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" py-lowest-price.zip \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --notes-from-tag \
-            --title "PY Lowest Price $GITHUB_REF_NAME"
+          gh release create "$RELEASE_TAG" py-lowest-price.zip \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file release-notes.md \
+            --title "PY Lowest Price $RELEASE_TAG"
