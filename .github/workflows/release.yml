@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check tag against extension and package versions
+        shell: bash
+        run: |
+          node <<'NODE'
+          const assert = require('node:assert/strict')
+          const lock = require('./package-lock.json')
+          const version = require('./public/manifest.json').version
+          assert.equal(process.env.GITHUB_REF_NAME, 'v' + version)
+          assert.equal(require('./package.json').version, version)
+          assert.equal(lock.version, version)
+          assert.equal(lock.packages[''].version, version)
+          NODE
+      - run: npm ci
+      - run: npm test
+      - run: npm run package
+      - run: npm run check:browser
+      - uses: actions/upload-artifact@v6
+        with:
+          name: extension
+          path: py-lowest-price.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: extension
+      - name: Publish extension on GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" py-lowest-price.zip \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --notes-from-tag \
+            --title "PY Lowest Price $GITHUB_REF_NAME"

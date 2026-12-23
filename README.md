@@ -2,6 +2,17 @@
 
 在 Steam 商店和愿望单里查看 SteamPY 国区 CDKey 和代购价格。每个版本各显示一笔 CDKey 价格和一笔代购参考价。
 
+## 下载安装
+
+支持 Chrome 和 Edge 120 及以上版本。直接安装发布包无需 Node.js。Steam 内置浏览器需要支持 Manifest V3。
+
+1. 用有仓库访问权限的 GitHub 账号打开 [最新 Release](https://github.com/iMoonDay/py-lowest-price/releases/latest)，在 **Assets** 下下载 [py-lowest-price.zip](https://github.com/iMoonDay/py-lowest-price/releases/latest/download/py-lowest-price.zip)。GitHub 的 **Source code** 和 **Code → Download ZIP** 只包含源码，需要自行构建。
+2. 将安装包解压到一个长期保留的文件夹，例如 `D:\Extensions\py-lowest-price`。
+3. 打开 `chrome://extensions/` 或 `edge://extensions/`，启用「开发者模式」。
+4. 点击「加载已解压的扩展程序」，选择直接包含 `manifest.json` 的文件夹。刷新 Steam 商店或愿望单页面即可使用。
+
+**更新时**将新版安装包解压覆盖到原文件夹，在扩展管理页点击该扩展的重新加载按钮，再刷新 Steam 页面。使用期间请保留这个文件夹。
+
 ## 使用
 
 - 商店页会自动查价。愿望单中点卡片右侧的「点击查询」查看报价，空间不足时查价栏会移到卡片下方。当天查过的游戏刷新页面后会自动恢复，可以直接切换版本。
@@ -27,19 +38,34 @@ Token 仅保存在当前浏览器的扩展本地存储中，不跨设备同步�
 
 参考价来自 SteamPY 的 `getGame`，按 AppID、类型和 SubID 或 BundleID 查询。接口一次返回 `keyPrice` 和 `daiPrice`，隐藏代购时只处理和缓存 CDKey 报价。`getGame` 和 `listSale` 请求间隔至少 500 毫秒，公开查价连续三次失败后暂停一分钟。后台查 CDKey 逐个版本进行，每种方式最多等待 15 秒。按单价升序查找国区人民币有货的挂单，遇到有货的首个有效页就停止。
 
-## 安装和更新
+## 从源码构建
 
-在浏览器扩展管理页启用开发者模式，加载 `dist` 目录。使用 ZIP 时先解压。更新后重载扩展，再刷新商店或愿望单。支持 Chrome / Edge 120 及以上，Steam 内置浏览器需要支持 Manifest V3。
-
-## 开发
-
-使用 Node.js 24 和 npm。
+安装 Node.js 24 和 npm，在项目根目录运行以下命令。
 
 ```powershell
 npm ci
+npm run build
+```
+
+按上面的安装步骤加载生成的 `dist` 文件夹。修改源码后重新构建并重载扩展。
+
+### 测试和打包
+
+```powershell
 npm test
 npm run package
 npm run check:browser
 ```
 
-浏览器测试用 Playwright 和独立临时 Edge 配置文件回放模拟报价，不登录实际账号。可通过 `BROWSER` 和 `BROWSER_PATH` 指定其他 Chromium 程序。
+`npm run package` 会重新构建并在项目根目录生成 `py-lowest-price.zip`。浏览器测试用 Playwright 和独立临时 Edge 配置文件回放模拟报价，不登录实际账号。可通过 `BROWSER` 和 `BROWSER_PATH` 指定其他 Chromium 程序。
+
+### 发布新版本
+
+将 `package.json`、`package-lock.json` 和 `public/manifest.json` 中的项目版本号同步更新并提交到 `main`。在该提交上创建并推送带说明的版本标签，例如下次发布 1.3.2 时运行以下命令。
+
+```powershell
+git tag -a v1.3.2 -m "在这里填写本次更新说明"
+git push origin v1.3.2
+```
+
+[发布工作流](https://github.com/iMoonDay/py-lowest-price/actions/workflows/release.yml) 会校验标签和版本号，运行单元测试、构建打包和 Edge 浏览器测试。全部通过后，工作流会创建 GitHub Release，使用标签说明作为更新日志，并附上 `py-lowest-price.zip`。单独推送分支不会触发发布。
