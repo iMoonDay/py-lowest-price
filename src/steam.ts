@@ -28,6 +28,16 @@ function link(url: string, name: string, cls = '') {
   return a
 }
 const money = (n: number) => '¥' + (n / 100).toFixed(2)
+function steamComparison(steam: number, amount: number) {
+  const saved = steam - amount
+  const base = 'Steam 售价 ' + money(steam) + '\n'
+  if (saved === 0) return base + '与 Steam 同价'
+  if (saved < 0) return base + '比 Steam 贵 ' + money(-saved)
+  const pct = (100 * saved) / steam
+  const percent = pct < 0.1 ? '不足0.1' : pct > 99.9 ? '超过99.9' : pct.toFixed(1)
+  return base + '节省 ' + money(saved) + '（' + percent + '%）'
+}
+
 type SteamFlags = {
   IN_CLIENT?: boolean
   IN_MOBILE_WEBVIEW?: boolean
@@ -182,16 +192,18 @@ function fill(body: HTMLElement, q: Public, item: Item, checked?: TimedCheck) {
       ? link(purchaseUrl(q.id, ch, navigator.userAgent), money(amount), 'price')
       : el('span', verified ? '缺货' : '暂无报价', 'price')
     if (caution) price.classList.add('warn')
-    else if (amount === best) price.classList.add('best')
-    price.title =
-      names[ch] +
-      ' · ' +
-      new Date(verified ? checked.at : q.at).toLocaleString('zh-CN') +
-      (verified ? ' 有货最低价' : ' 参考价')
+    else if (amount === best && (item.steam == null || amount < item.steam))
+      price.classList.add('best')
+    const time = new Date(verified ? checked.at : q.at).toLocaleString('zh-CN')
+    const title = [names[ch] + ' · ' + (verified ? (amount ? '有货最低价' : '缺货') : '参考价')]
+    if (caution) title.push('异常低价')
+    else if (amount && item.steam != null) title.push(steamComparison(item.steam, amount))
+    title.push('查询时间 ' + time)
     if (amount) {
-      price.title += ' · 外部浏览器打开'
+      title.push('外部浏览器打开')
       price.setAttribute('aria-label', names[ch] + ' ' + price.textContent)
     }
+    price.title = title.join('\n')
     channel.append(discount, price, el('span', names[ch], 'label'))
     const old = body.querySelector('.channel[data-channel="' + ch + '"]')
     if (!old) body.append(channel)
@@ -247,6 +259,8 @@ function panel(item: Item, mini: boolean, onResolved?: () => void) {
   let lastChecked: TimedCheck | undefined
   function render(checked?: TimedCheck, pending = false) {
     if (!current) return
+    result.classList.remove('pending')
+    body.classList.remove('pending')
     lastChecked = checked
     if (!pending) live.classList.toggle('verified', !!checked?.key)
     if (!body.querySelector('.channel')) body.replaceChildren()
@@ -273,6 +287,10 @@ function panel(item: Item, mini: boolean, onResolved?: () => void) {
     } finally {
       if (version === revision) {
         if (!updated) {
+          // Do not briefly reveal the public quote while the automatic
+          // lowest-price check is still in flight. Show it as a fallback only
+          // when that check finishes without a result.
+          if (!lastChecked) render()
           live.classList.remove('verified')
           const price = body.querySelector<HTMLElement>('[data-channel="key"] .price')
           if (lastChecked && price && !price.title.startsWith('上次查询'))
@@ -315,7 +333,11 @@ function panel(item: Item, mini: boolean, onResolved?: () => void) {
       if (quote.state === 'ok') {
         const previous = current?.id === quote.id ? lastChecked : undefined
         current = quote
-        render(previous, true)
+        if (!previous) {
+          result.classList.add('pending')
+          body.classList.add('pending')
+          body.replaceChildren(el('span', '正在查 CDKey 最低价', 'hint'))
+        } else render(previous, true)
         if (!hideDai && keyOnly) restoreDai = true
         checking = box.isConnected
       } else if (quote.state === 'unknown' || quote.state === 'mismatch') {

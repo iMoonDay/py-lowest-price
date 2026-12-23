@@ -309,17 +309,38 @@ try {
     '4px',
   )
   assert.doesNotMatch(await p.locator('body').innerText(), /暂未收录/)
-  assert.deepEqual(await box.locator('.price').allTextContents(), ['¥0.10', '¥32.15'])
+  assert.equal(await box.locator('.price').count(), 0)
+  assert.equal(await box.locator('.hint').textContent(), '正在查 CDKey 最低价')
+  assert(
+    await box.evaluate((panel) => {
+      const hint = panel.querySelector('.hint').getBoundingClientRect()
+      const live = panel.querySelector('.live').getBoundingClientRect()
+      return Math.abs(hint.top + hint.height / 2 - live.top - live.height / 2) < 1 && hint.right < live.left
+    }),
+  )
+  await spinning(/后台/)
+  await checkAnimation()
+  await box.screenshot({ path: 'output/playwright/check-loading.png' })
+  firstLive.resolve()
+  await box.locator('.verified').waitFor()
+  await stopped()
+  assert.deepEqual(await box.locator('.price').allTextContents(), ['¥35.30', '¥32.15'])
+  assert.match(
+    await box.locator('a.price').nth(1).getAttribute('title'),
+    /代购 · 参考价\nSteam 售价 ¥34\.20\n节省 ¥2\.05（6\.0%）\n查询时间 /,
+  )
+  assert.match(
+    await box.locator('a.price').first().getAttribute('title'),
+    /CDKey · 有货最低价\nSteam 售价 ¥34\.20\n比 Steam 贵 ¥1\.10\n查询时间 /,
+  )
   assert.equal(await box.locator('.best').textContent(), '¥32.15')
-  assert.match(await box.innerText(), /异常低价/)
   assert.equal(
     await box.locator('a.price.best').getAttribute('href'),
     'https://steampy.com/hotGameDetail?gameId=' + id,
   )
   assert.equal(await box.locator('a.price.best').getAttribute('target'), '_blank')
   assert.equal(await box.locator('.mark,.external,a:not(.price)').count(), 0)
-  await box.locator('.notice').click()
-  await box.locator('.discount').click()
+  await box.locator('.discount:not(:empty)').click()
   await box.locator('.label').first().click()
   await box
     .locator('.channel')
@@ -332,15 +353,6 @@ try {
     'underline',
   )
   await p.mouse.move(0, 0)
-  await spinning(/后台/)
-  await checkAnimation()
-  await box.screenshot({ path: 'output/playwright/check-loading.png' })
-  firstLive.resolve()
-  await box.locator('.verified').waitFor()
-  await stopped()
-  assert.deepEqual(await box.locator('.price').allTextContents(), ['¥35.30', '¥32.15'])
-  assert.match(await box.locator('a.price').nth(1).getAttribute('title'), /参考价/)
-  assert.match(await box.locator('a.price').first().getAttribute('title'), /有货最低价/)
   await checkCircle(true)
   assert.equal(silentRuns, 1)
   assert.equal(ctx.pages().length, 2)
@@ -752,7 +764,9 @@ try {
   await toggle.click()
   await storeBox.locator('[data-channel="dai"]').waitFor({ state: 'detached' })
   assert.equal(await bar.locator('[data-channel="dai"]').count(), 0)
-  assert.equal(await shown.locator('.best').textContent(), '¥35.30')
+  assert.equal(await shown.locator('.best').count(), 0)
+  assert.match(await shown.locator('a.price').getAttribute('title'), /比 Steam 贵 ¥1\.10/)
+  assert.equal(await storeBox.locator('.best').count(), 0)
   await storeBox.getByRole('button', { name: 'SteamPY 设置' }).click()
   assert(await storeBox.getByRole('switch').isChecked())
   const storeSettings = storeBox.frameLocator('.settings iframe')
@@ -763,6 +777,15 @@ try {
     path: 'output/playwright/brand-settings.png',
     clip: { x: 8, y: 8, width: 600, height: 340 },
   })
+  const steamPrice = otherTab.locator('.game_purchase_price').first()
+  await steamPrice.evaluate((el) => el.setAttribute('data-price-final', '3530'))
+  await otherTab.locator('[data-pylp$=":3530:base"] .verified').waitFor()
+  assert.equal(await storeBox.locator('.best').count(), 0)
+  assert.match(await storeBox.locator('a.price').getAttribute('title'), /与 Steam 同价/)
+  await steamPrice.evaluate((el) => el.removeAttribute('data-price-final'))
+  await otherTab.locator('[data-pylp$=":undefined:base"] .verified').waitFor()
+  assert.equal(await storeBox.locator('.best').textContent(), '¥35.30')
+  assert.doesNotMatch(await storeBox.locator('a.price').getAttribute('title'), /Steam 售价|节省/)
   await otherTab.close()
   inWish = true
   await p.reload()
@@ -773,7 +796,8 @@ try {
   await settingsButton.click()
   await toggle.waitFor({ state: 'hidden' })
   assert.equal(await bar.locator('[data-channel="dai"]').count(), 0)
-  assert.equal(await shown.locator('.best').textContent(), '¥35.30')
+  assert.equal(await shown.locator('.best').count(), 0)
+  assert.equal(await shown.locator('a.price').textContent(), '¥35.30')
   assert.equal(wishLoads, 2)
   assert.equal(calls, 10)
   await shown.locator('.refresh').click()
@@ -790,6 +814,7 @@ try {
   await shown.locator('[data-channel="dai"]').waitFor()
   await shown.locator('.verified').waitFor()
   assert.equal(await shown.locator('.best').textContent(), '¥32.15')
+  assert.match(await shown.locator('.best').getAttribute('title'), /节省 ¥2\.05（6\.0%）/)
   assert.equal(calls, 12)
   // Recycling a card must recheck the stored timestamp, even without a page reload.
   await p.locator('[data-index="0"] .card a').evaluate((a) => (a.href = '/app/999/'))
@@ -803,6 +828,8 @@ try {
   await p.locator('[data-index="0"] .card a').evaluate((a) => (a.href = '/app/123/'))
   await shown.locator('.refresh:enabled').waitFor()
   assert.equal(await shown.locator('.price').first().textContent(), '¥0.10')
+  assert.match(await shown.locator('.warn').getAttribute('title'), /异常低价/)
+  assert.doesNotMatch(await shown.locator('.warn').getAttribute('title'), /节省/)
   assert.equal(calls, 12)
   await sw.evaluate((records) => chrome.storage.local.set(records), liveRecord)
   inWish = false

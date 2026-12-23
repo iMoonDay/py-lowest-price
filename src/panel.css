@@ -248,6 +248,26 @@ a.price:is(:hover, :focus-visible) {
   --channel-gap: 10px;
   min-width: 0;
 }
+.result > .pending {
+  min-width: 0;
+  height: 29px;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.result.pending {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.result.pending > .live:not([hidden]) {
+  position: relative;
+  inset: auto;
+  flex: none;
+}
 .channel {
   height: 29px;
   display: grid;
@@ -416,6 +436,10 @@ a.price:is(:hover, :focus-visible) {
 }
 .mini .result > div {
   display: contents;
+}
+.mini .result > div.pending {
+  display: flex;
+  align-items: center;
 }
 .mini .live:not([hidden]) {
   position: relative;
