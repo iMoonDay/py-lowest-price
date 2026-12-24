@@ -1,6 +1,7 @@
 import { silentCheck, retrySilent } from './silent.ts'
 import { pruneCache, readCache, writeCache } from './cache.ts'
 import { waitForRequest } from './sales.ts'
+import { readHistory, recordCheck } from './history.ts'
 import type { CheckResult, Entry } from './live.ts'
 import { digits, parseQuote, productKey, validProduct } from './prices.ts'
 import type { Product, Quote } from './prices.ts'
@@ -61,10 +62,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (
     sender.id !== chrome.runtime.id ||
     sender.origin !== 'https://store.steampowered.com' ||
-    msg?.type !== 'quote' ||
+    (msg?.type !== 'quote' && msg?.type !== 'history') ||
     !validProduct(msg.product)
   )
     return
+  if (msg.type === 'history') {
+    readHistory(productKey(msg.product)).then(reply, () => reply(null))
+    return true
+  }
   const keyOnly = msg.hideDai === true
   const force = msg.force === true
   const key = productKey(msg.product) + ':' + keyOnly + ':' + force
@@ -85,6 +90,8 @@ function cleanEntry(value: Entry | null) {
   if (value === null) return null
   if (!value || !Number.isSafeInteger(value.amount) || value.amount <= 0)
     throw Error('Invalid offer')
+  if (value.second != null && Number.isSafeInteger(value.second) && value.second >= value.amount)
+    return { amount: value.amount, second: value.second }
   return { amount: value.amount }
 }
 function dispatch(job: string) {
@@ -132,13 +139,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     sender.origin !== 'https://store.steampowered.com' ||
     sender.id !== chrome.runtime.id ||
     !digits(msg.id) ||
-    !digits(msg.app)
+    !validProduct(msg.product)
   )
     return
-  const key = msg.app + ':' + msg.id
+  const appId = msg.product.appId
+  const key = appId + ':' + msg.id
   async function complete(result: CheckResult) {
     if (typeof result === 'string') return reply(result)
-    const checked = { ...result, at: Date.now() }
+    const checked = await recordCheck(productKey(msg.product), result)
     await writeCache('live', key, checked)
     reply(checked)
   }
@@ -153,7 +161,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       await cleanup
       const saved = !msg.force && (await readCache('live', key))
       if (saved) return reply(saved)
-      const result = await silentCheck(msg.id, msg.app, windowId, (job, id, app, done, useTab) =>
+      const result = await silentCheck(msg.id, appId, windowId, (job, id, app, done, useTab) =>
         begin(job, id, app, true, done, useTab),
       )
       await complete(result)
@@ -161,7 +169,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     void check().catch(() => reply('error'))
   } else {
     if (!/^[0-9a-f-]{36}$/.test(msg.job) || tasks.has(msg.job)) return
-    begin(msg.job, msg.id, msg.app, false, complete)
+    begin(msg.job, msg.id, appId, false, complete)
   }
   return true
 })
@@ -186,7 +194,8 @@ function begin(
     const port = ports.get(job)
     ports.delete(job)
     try {
-      port?.postMessage({ type: 'done' })
+      const key = !silent && typeof value !== 'string' ? value.key : undefined
+      port?.postMessage({ type: 'done', key })
     } catch {
       /* user closed the page */
     }

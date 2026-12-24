@@ -1,22 +1,21 @@
 import type { Checked, CheckResult } from './live.ts'
-import { readCache, writeCache } from './cache.ts'
-import type { TimedCheck } from './cache.ts'
+import { readCache, readStorePrices, writeCache } from './cache.ts'
+import type { CachedPrice, TimedCheck } from './cache.ts'
 import css from './panel.css?inline'
 import { purchaseUrl, suspect, productKey } from './prices.ts'
 import type { Quote } from './prices.ts'
 import { markBase, purchase, wishlist, wishlistSlot, versions } from './store.ts'
 import type { Item } from './store.ts'
+import { el, money } from './ui.ts'
+import { priceGap, gapLabels } from './gap.ts'
+import { bindHistory, closeHistory } from './chart.ts'
+import { closeTooltip, installTooltips, setTip } from './tooltip.ts'
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = '') {
-  const node = document.createElement(tag)
-  if (text) node.textContent = text
-  if (cls) node.className = cls
-  return node
-}
 function shell(kind: string) {
   const host = el('div')
   host.dataset.pylp = kind
   const root = host.attachShadow({ mode: 'open' })
+  installTooltips(root)
   root.append(el('style', css))
   return { host, root }
 }
@@ -27,7 +26,6 @@ function link(url: string, name: string, cls = '') {
   a.rel = 'noopener noreferrer'
   return a
 }
-const money = (n: number) => '¥' + (n / 100).toFixed(2)
 function steamComparison(steam: number, amount: number) {
   const saved = steam - amount
   const base = 'Steam 售价 ' + money(steam) + '\n'
@@ -93,7 +91,8 @@ const labels = {
 }
 const names = { key: 'CDKey', dai: '代购' }
 let hideDai = false
-const applySetting = new WeakMap<HTMLElement, () => void>()
+let gapAlerts = true
+const applySetting = new WeakMap<HTMLElement, (gapOnly: boolean) => void>()
 let openSettings: HTMLElement | undefined
 function closeSettings() {
   if (openSettings?.matches(':popover-open')) openSettings.hidePopover()
@@ -105,8 +104,8 @@ function brandName() {
   const name = el('div', '', 'name')
   const logo = el('button', '', 'logo')
   logo.type = 'button'
-  logo.title = 'SteamPY 设置'
-  logo.setAttribute('aria-label', logo.title)
+  const settingsLabel = 'SteamPY 设置'
+  setTip(logo, settingsLabel, 'aria-label')
   const word = el('strong', 'Steam')
   word.append(el('b', 'PY'))
   logo.append(word)
@@ -115,7 +114,7 @@ function brandName() {
   const settings = el('div', '', 'settings')
   settings.popover = 'auto'
   settings.setAttribute('role', 'group')
-  settings.setAttribute('aria-label', logo.title)
+  settings.setAttribute('aria-label', settingsLabel)
   logo.popoverTargetElement = settings
   const label = el('label', '隐藏代购')
   const toggle = el('input')
@@ -124,15 +123,33 @@ function brandName() {
   label.append(toggle)
   const note = el('p')
   note.setAttribute('role', 'status')
-  settings.append(label, note)
+  const gapLabel = el('label', '断层低价提醒')
+  const alerts = el('input')
+  alerts.type = 'checkbox'
+  alerts.className = 'gap-alerts'
+  alerts.setAttribute('role', 'switch')
+  gapLabel.append(alerts)
+  settings.append(label, gapLabel, note)
+  alerts.onchange = async () => {
+    try {
+      await chrome.storage.local.set({ gapAlerts: alerts.checked })
+      note.textContent = ''
+    } catch {
+      alerts.checked = gapAlerts
+      note.textContent = '保存失败，请重试'
+    }
+  }
   settings.addEventListener('beforetoggle', (event) => {
+    closeTooltip()
     if ((event as ToggleEvent).newState === 'closed') {
       settings.querySelector('iframe')?.remove()
       if (openSettings === settings) openSettings = undefined
       return
     }
+    closeHistory()
     openSettings = settings
     toggle.checked = hideDai
+    alerts.checked = gapAlerts
     // Keep the password field and its keyboard/paste events off the host page.
     const frame = el('iframe')
     frame.title = 'SteamPY Token 设置'
@@ -141,7 +158,7 @@ function brandName() {
     const rect = logo.getBoundingClientRect()
     settings.style.left = Math.max(8, Math.min(rect.left, innerWidth - 292)) + 'px'
     const below = innerHeight - rect.bottom
-    const above = below < 150 && rect.top > below
+    const above = below < 174 && rect.top > below
     settings.style.maxHeight = Math.max(0, (above ? rect.top : below) - 14) + 'px'
     settings.style.top = above ? 'auto' : rect.bottom + 6 + 'px'
     settings.style.bottom = above ? innerHeight - rect.top + 6 + 'px' : 'auto'
@@ -161,6 +178,26 @@ function brandName() {
 
 type PriceResult = TimedCheck | Exclude<CheckResult, Checked>
 type Public = Extract<Quote, { state: 'ok' }>
+function updateGap(price: HTMLElement, checked?: TimedCheck) {
+  const gap = priceGap(checked?.key)
+  const level = gapAlerts && !price.hasAttribute('data-stale') && gap?.level
+  price.querySelector('.gap-flame')?.remove()
+  delete price.dataset.gap
+  if (checked?.key) price.setAttribute('aria-label', 'CDKey ' + money(checked.key.amount))
+  if (!level || !checked?.key) return
+  price.dataset.gap = level
+  price.setAttribute('aria-label', 'CDKey ' + money(checked.key.amount) + '，' + gapLabels[level] +
+    (checked.matchesLow ? '，历史最低' : ''))
+  if (checked.matchesLow) {
+    const flame = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    flame.setAttribute('viewBox', '0 0 16 20')
+    flame.setAttribute('class', 'gap-flame')
+    flame.setAttribute('aria-hidden', 'true')
+    flame.innerHTML = '<path fill="currentColor" d="M6 0c5 3 7 6 6 10 1-1 2-2 2-4 5 9-1 14-6 14C1 20-2 13 3 7c0 2 1 3 2 3C4 6 9 5 6 0Z"/><path fill="#fff3b0" d="M8 10c0 3-4 4-3 7 1 3 6 2 6-1 0-2-1-4-3-6Z"/>'
+    price.append(flame)
+  }
+}
+
 function fill(body: HTMLElement, q: Public, item: Item, checked?: TimedCheck) {
   const channels = hideDai || q.keyOnly ? (['key'] as const) : (['key', 'dai'] as const)
   if (channels.length === 1) body.querySelector('[data-channel="dai"]')?.remove()
@@ -186,7 +223,7 @@ function fill(body: HTMLElement, q: Public, item: Item, checked?: TimedCheck) {
       discount.className = 'notice'
     } else if (pct > 0) {
       discount.textContent = pct === 100 ? '省超99%' : '−' + pct + '%'
-      discount.title = '相对 Steam 当前折后价'
+      setTip(discount, '相对 Steam 当前折后价')
     }
     const price = amount
       ? link(purchaseUrl(q.id, ch, navigator.userAgent), money(amount), 'price')
@@ -194,32 +231,41 @@ function fill(body: HTMLElement, q: Public, item: Item, checked?: TimedCheck) {
     if (caution) price.classList.add('warn')
     else if (amount === best && (item.steam == null || amount < item.steam))
       price.classList.add('best')
-    const time = new Date(verified ? checked.at : q.at).toLocaleString('zh-CN')
-    const title = [names[ch] + ' · ' + (verified ? (amount ? '有货最低价' : '缺货') : '参考价')]
-    if (caution) title.push('异常低价')
-    else if (amount && item.steam != null) title.push(steamComparison(item.steam, amount))
-    title.push('查询时间 ' + time)
-    if (amount) {
-      title.push('外部浏览器打开')
-      price.setAttribute('aria-label', names[ch] + ' ' + price.textContent)
-    }
-    price.title = title.join('\n')
+    const at = verified ? checked.at : q.at
+    const time = '查询时间 ' + new Date(at).toLocaleString('zh-CN')
+    const kind = verified ? (amount ? '有货最低价' : '缺货') : (amount ? '参考价' : '暂无报价')
+    const status = names[ch] + ' · ' + kind
+    const comparison = caution ? '异常低价' :
+      amount && item.steam != null ? steamComparison(item.steam, amount) : ''
+    const external = amount ? '外部浏览器打开' : ''
+    const title = [status, comparison, time, external].filter(Boolean).join('\n')
+    if (amount) price.setAttribute('aria-label', names[ch] + ' ' + price.textContent)
+    if (ch === 'key') {
+      price.setAttribute('aria-description', title)
+      if (!amount) price.tabIndex = 0
+      updateGap(price, checked)
+      bindHistory(price, item, { checked, status, at, amount, steam: item.steam })
+    } else setTip(price, title)
     channel.append(discount, price, el('span', names[ch], 'label'))
     const old = body.querySelector('.channel[data-channel="' + ch + '"]')
     if (!old) body.append(channel)
-    else if (!old.isEqualNode(channel)) old.replaceWith(channel)
+    else if (!old.isEqualNode(channel)) {
+      closeHistory(old)
+      old.replaceWith(channel)
+    }
   }
 }
 const refreshIcon =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10a8.2 8.2 0 1 0-.65 6M20 4v6h-6"/></svg>'
-function panel(item: Item, mini: boolean, onResolved?: () => void) {
+function panel(item: Item, mini: boolean, onResolved?: () => void, cached?: CachedPrice) {
+  const product = { appId: item.appId, type: item.type, subId: item.subId }
   const box = el('section', '', 'panel')
   box.hidden = !item.base
   const row = el('div', '', 'row')
   const brand = el('div', '', 'brand')
   const name = brandName()
   brand.append(name)
-  brand.title = 'App ' + item.appId + ' · ' + item.type + ' ' + item.subId
+  setTip(brand, 'App ' + item.appId + ' · ' + item.type + ' ' + item.subId)
   const result = el('div', '', 'result'),
     body = el('div'),
     feedback = el('div', '', 'feedback')
@@ -237,13 +283,11 @@ function panel(item: Item, mini: boolean, onResolved?: () => void) {
     refresh.disabled = !!phase
     live.disabled = !!phase || found || !!live.hidden
     refresh.setAttribute('aria-busy', String(!!phase))
-    refresh.title = phase ?? '刷新价格'
-    refresh.setAttribute('aria-label', refresh.title)
+    setTip(refresh, phase ?? '刷新价格', 'aria-label')
     live.setAttribute('aria-busy', String(!!phase))
-    live.title = phase ?? (found ? '已查到有货最低价' : '点击手动查 CDKey 最低价')
-    if (!phase && mini && feedback.textContent)
-      live.title = feedback.textContent + ' · ' + live.title
-    live.setAttribute('aria-label', live.title)
+    const action = phase ?? (found ? '已查到有货最低价' : '点击手动查 CDKey 最低价')
+    const notice = !phase && mini && feedback.textContent ? feedback.textContent + ' · ' : ''
+    setTip(live, notice + action, 'aria-label')
     if (!phase && restoreDai) {
       restoreDai = false
       if (!hideDai && current?.keyOnly) void update(false)
@@ -266,6 +310,14 @@ function panel(item: Item, mini: boolean, onResolved?: () => void) {
     if (!body.querySelector('.channel')) body.replaceChildren()
     fill(body, current, item, checked)
   }
+  function markStale() {
+    const price = body.querySelector<HTMLElement>('[data-channel="key"] .price')
+    if (!lastChecked || !price || price.hasAttribute('data-stale')) return
+    closeHistory(price)
+    price.dataset.stale = ''
+    price.setAttribute('aria-description', '上次查询 · ' + price.getAttribute('aria-description'))
+    updateGap(price, lastChecked)
+  }
   let revision = 0
   async function trySilent(quote: Public, force: boolean, version: number) {
     let updated = false
@@ -274,7 +326,7 @@ function panel(item: Item, mini: boolean, onResolved?: () => void) {
         type: 'silent',
         allowInactiveTab: desktopBrowser(),
         id: quote.id,
-        app: item.appId,
+        product,
         force,
       })
       if (version !== revision) return
@@ -292,17 +344,22 @@ function panel(item: Item, mini: boolean, onResolved?: () => void) {
           // when that check finishes without a result.
           if (!lastChecked) render()
           live.classList.remove('verified')
-          const price = body.querySelector<HTMLElement>('[data-channel="key"] .price')
-          if (lastChecked && price && !price.title.startsWith('上次查询'))
-            price.title = '上次查询 · ' + price.title
+          markStale()
         }
         status()
       }
     }
   }
-  applySetting.set(box, () => {
+  applySetting.set(box, (gapOnly) => {
+    if (gapOnly) {
+      const price = body.querySelector<HTMLElement>('[data-channel="key"] .price')
+      if (price) updateGap(price, lastChecked)
+      return
+    }
     if (!current) return
+    const stale = !!body.querySelector('[data-stale]')
     fill(body, current, item, lastChecked)
+    if (stale) markStale()
     if (!hideDai && current.keyOnly) {
       // Let an in-progress manual or forced stock check finish first.
       if (refresh.disabled) restoreDai = true
@@ -310,6 +367,7 @@ function panel(item: Item, mini: boolean, onResolved?: () => void) {
     }
   })
   async function update(force: boolean) {
+    closeHistory(box)
     const version = ++revision
     const keyOnly = hideDai
     status('正在查参考价')
@@ -319,7 +377,7 @@ function panel(item: Item, mini: boolean, onResolved?: () => void) {
     try {
       const quote: Quote = await chrome.runtime.sendMessage({
         type: 'quote',
-        product: { appId: item.appId, type: item.type, subId: item.subId },
+        product,
         force,
         hideDai: keyOnly,
       })
@@ -334,6 +392,7 @@ function panel(item: Item, mini: boolean, onResolved?: () => void) {
         const previous = current?.id === quote.id ? lastChecked : undefined
         current = quote
         if (!previous) {
+          closeHistory(box)
           result.classList.add('pending')
           body.classList.add('pending')
           body.replaceChildren(el('span', '正在查 CDKey 最低价', 'hint'))
@@ -341,6 +400,7 @@ function panel(item: Item, mini: boolean, onResolved?: () => void) {
         if (!hideDai && keyOnly) restoreDai = true
         checking = box.isConnected
       } else if (quote.state === 'unknown' || quote.state === 'mismatch') {
+        closeHistory(box)
         current = undefined
         lastChecked = undefined
         live.classList.remove('verified')
@@ -352,6 +412,7 @@ function panel(item: Item, mini: boolean, onResolved?: () => void) {
       else body.replaceChildren(el('span', labels.error, 'hint'))
     }
     live.hidden = !current
+    if (!checking) markStale()
     if (checking && current) {
       status('正在后台查 CDKey 最低价')
       void trySilent(current, force, version)
@@ -378,10 +439,11 @@ function panel(item: Item, mini: boolean, onResolved?: () => void) {
         type: 'manual',
         job,
         id: current.id,
-        app: item.appId,
+        product,
       })
       if (!result) throw Error()
       if (typeof result === 'string') {
+        markStale()
         feedback.textContent =
           {
             closed: '窗口已关闭或被拦截',
@@ -391,13 +453,19 @@ function panel(item: Item, mini: boolean, onResolved?: () => void) {
           }[result] + (lastChecked ? '，保留上次结果' : '，仍显示参考价')
       } else render(result)
     } catch {
+      markStale()
       feedback.textContent = '查价失败，保留上次结果'
     } finally {
       status()
     }
   }
   refresh.onclick = () => void update(true)
-  void update(false)
+  if (cached) {
+    current = cached.quote
+    live.hidden = false
+    render(cached.checked)
+    status()
+  } else void update(false)
   return box
 }
 
@@ -415,8 +483,7 @@ function newBar(appId: string) {
   const start = el('button', '', 'row search')
   const name = brandName()
   start.type = 'button'
-  start.title = '查询 SteamPY 价格'
-  start.setAttribute('aria-label', start.title)
+  setTip(start, '查询 SteamPY 价格', 'aria-label')
   const hint = el('span', '点击查询', 'hint')
   hint.setAttribute('role', 'status')
   const spinner = el('span', '', 'refresh')
@@ -432,25 +499,25 @@ function newBar(appId: string) {
     hint.textContent = text + '，点击重试'
     spinner.remove()
     start.disabled = false
-    start.title = '重新查询'
-    start.setAttribute('aria-label', start.title)
+    setTip(start, '重新查询', 'aria-label')
     start.setAttribute('aria-busy', 'false')
     bar.replaceChildren(idle)
   }
   function display() {
     const selected = choices.get(select.value)
     if (!selected) return
-    for (const value of choices.values()) value.box.hidden = value !== selected
-    select.title = selected.item.title
-    select.hidden = choices.size < 2 && !!selected.item.base
+    for (const value of choices.values()) {
+      if (value !== selected) closeHistory(value.box)
+      value.box.hidden = value !== selected
+    }
+    setTip(select, selected.item.title || selected.item.type + ' ' + selected.item.subId)
+    select.hidden = select.options.length < 2 && !!selected.item.base
     const brand = selected.box.querySelector('.brand')!
     if (brand.nextElementSibling !== select) brand.after(select)
   }
-  function populate(items: Item[]) {
-    const elements = new Map<Item, HTMLElement>()
-    let remaining = items.length
-    function settled(item: Item) {
-      const box = elements.get(item)!
+  function populate(entries: { item: Item; cached?: CachedPrice }[]) {
+    let remaining = entries.length
+    function settled(item: Item, box: HTMLElement) {
       const id = productKey(item)
       if (choices.has(id)) {
         if (!bar.contains(box)) {
@@ -463,7 +530,7 @@ function newBar(appId: string) {
           choices.set(id, { box, item })
           const opt = el('option', item.base ? '本体' : item.title || item.type + ' ' + item.subId)
           opt.value = id
-          opt.title = item.title
+          if (item.title) opt.setAttribute('aria-description', item.title)
           select.append(opt)
           if (selectedEditions.get(appId) === id) select.value = id
         }
@@ -473,14 +540,28 @@ function newBar(appId: string) {
         display()
       } else if (!remaining) retry('暂无报价')
     }
-    for (const item of items) {
-      const box = panel(item, true, () => settled(item))
+    entries.sort((a, b) => Number(!!b.item.base) - Number(!!a.item.base))
+    for (const { item, cached } of entries) {
+      const resolved = () => {
+        // A refresh can finish after the user has requested all editions.
+        if (cached && choices.get(productKey(item))?.box !== box) return
+        settled(item, box)
+      }
+      const box = panel(item, true, resolved, cached)
       box.hidden = true
-      elements.set(item, box)
       bar.append(box)
+      if (cached) settled(item, box)
     }
   }
   select.onchange = () => {
+    closeTooltip()
+    if (select.value === '') {
+      closeHistory(bar)
+      choices.clear()
+      bar.replaceChildren(idle)
+      void load()
+      return
+    }
     selectedEditions.delete(appId)
     selectedEditions.set(appId, select.value)
     if (selectedEditions.size > 80) selectedEditions.delete(selectedEditions.keys().next().value!)
@@ -493,23 +574,32 @@ function newBar(appId: string) {
     name.append(spinner)
     spinner.setAttribute('aria-busy', 'true')
     start.setAttribute('aria-busy', 'true')
-    start.title = '正在查价'
-    start.setAttribute('aria-label', '正在查价')
+    setTip(start, '正在查价', 'aria-label')
     hint.textContent = '查价中…'
     try {
       const items = saved ?? (await versions(appId))
       if (!items.length) return retry('暂无可购买版本')
       if (!saved) await writeCache('wishlist', appId, { at: Date.now(), items })
       select.replaceChildren()
-      populate(items.sort((a, b) => Number(!!b.base) - Number(!!a.base)))
+      populate(items.map((item) => ({ item })))
     } catch {
       retry('暂时查不到价格')
     }
   }
   start.onclick = () => void load()
-  void readCache('wishlist', appId).then((saved) => {
-    if (saved && host.isConnected) void load(saved.items)
-  })
+  async function restore() {
+    const saved = await readCache('wishlist', appId)
+    if (!host.isConnected || start.disabled) return
+    if (saved) return load(saved.items)
+    const prices = await readStorePrices(appId)
+    if (!prices.length || !host.isConnected || start.disabled) return
+    populate(prices)
+    const more = el('option', '查询全部版本')
+    more.value = ''
+    select.append(more)
+    display()
+  }
+  void restore()
   return host
 }
 
@@ -527,6 +617,7 @@ function positionBar(card: Element, host: HTMLElement) {
   }
 }
 
+let lastStoreEditions = ''
 const placed = new Map<Element, { host: HTMLElement; key: string }>()
 const resized = new ResizeObserver((entries) => {
   for (const { target } of entries) {
@@ -542,10 +633,19 @@ function scan() {
       const item = purchase(section, app)
       if (item) candidates.set(section, { key: productKey(item) + ':' + item.steam, item })
     }
-    markBase(
-      [...candidates.values()].map((c) => c.item!),
-      document,
-    )
+    const editions = [...candidates.values()].map((c) => c.item!)
+    markBase(editions, document)
+    const unique = new Map<string, Item>()
+    for (const item of editions) {
+      const key = productKey(item)
+      if (!unique.has(key) || item.base) unique.set(key, item)
+    }
+    const items = [...unique.values()]
+    const snapshot = JSON.stringify(items)
+    if (items.length && snapshot !== lastStoreEditions) {
+      lastStoreEditions = snapshot
+      void writeCache('store', app, { at: Date.now(), items })
+    }
     for (const candidate of candidates.values()) if (candidate.item?.base) candidate.key += ':base'
   } else if (location.pathname.startsWith('/wishlist/')) {
     for (const [row, key] of wishlist()) candidates.set(row, { key })
@@ -556,6 +656,7 @@ function scan() {
       continue
     }
     resized.unobserve(node)
+    closeHistory(prev.host.shadowRoot!)
     prev.host.remove()
     placed.delete(node)
   }
@@ -585,16 +686,23 @@ function schedule() {
 }
 const observer = new MutationObserver(schedule)
 async function init() {
-  const settings = await chrome.storage.local.get('hideDai').catch(() => undefined)
+  const settings = await chrome.storage.local.get(['hideDai', 'gapAlerts']).catch(() => undefined)
   hideDai = settings?.hideDai === true
+  gapAlerts = settings?.gapAlerts !== false
   chrome.storage.local.onChanged.addListener((changes) => {
-    if (!changes.hideDai) return
-    hideDai = changes.hideDai.newValue === true
+    if (!changes.hideDai && !changes.gapAlerts) return
+    if (changes.gapAlerts) {
+      gapAlerts = changes.gapAlerts.newValue !== false
+      const alerts = openSettings?.querySelector<HTMLInputElement>('.gap-alerts')
+      if (alerts) alerts.checked = gapAlerts
+      closeHistory()
+    }
+    if (changes.hideDai) hideDai = changes.hideDai.newValue === true
     const toggle = openSettings?.querySelector('input')
     if (toggle) toggle.checked = hideDai
     for (const { host } of placed.values())
       for (const box of host.shadowRoot!.querySelectorAll<HTMLElement>('.panel'))
-        applySetting.get(box)?.()
+        applySetting.get(box)?.(!changes.hideDai)
   })
   observer.observe(document.body, {
     subtree: true,

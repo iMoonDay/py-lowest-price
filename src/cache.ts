@@ -1,11 +1,14 @@
 import type { Checked } from './live.ts'
+import { productKey } from './prices.ts'
 import type { Quote } from './prices.ts'
 import type { Item } from './store.ts'
 
-export type TimedCheck = Checked & { at: number }
+export type TimedCheck = Checked & { at: number; historyFailed?: true; matchesLow?: boolean }
+export type CachedPrice = { quote: Extract<Quote, { state: 'ok' }>; checked?: TimedCheck }
 type Records = {
-  public: Extract<Quote, { state: 'ok' }> | { state: 'unknown'; at: number }
+  public: CachedPrice['quote'] | { state: 'unknown'; at: number }
   live: TimedCheck
+  store: { at: number; items: Item[] }
   wishlist: { at: number; items: Item[] }
 }
 
@@ -29,12 +32,28 @@ export async function writeCache<K extends keyof Records>(kind: K, id: string, r
   await chrome.storage.local.set({ [kind + ':' + id]: record }).catch(() => {})
 }
 
+// Store pages can show fewer editions than a full wishlist lookup. Only
+// restore editions with a usable quote, without starting any network checks.
+export async function readStorePrices(appId: string) {
+  const store = await readCache('store', appId)
+  if (!store) return []
+  const prices = await Promise.all(
+    store.items.map(async (item) => {
+      const quote = await readCache('public', productKey(item))
+      if (quote?.state !== 'ok') return
+      const checked = await readCache('live', appId + ':' + quote.id)
+      return { item, cached: { quote, checked } }
+    }),
+  )
+  return prices.filter((price) => price !== undefined)
+}
+
 export async function pruneCache() {
   const data = await chrome.storage.local.get(null)
   const expired = Object.keys(data).filter((key) => {
     const kind = key.split(':', 1)[0]
     return (
-      (kind === 'public' || kind === 'live' || kind === 'wishlist') &&
+      (kind === 'public' || kind === 'live' || kind === 'store' || kind === 'wishlist') &&
       !fresh(kind, (data[key] as { at: number }).at)
     )
   })

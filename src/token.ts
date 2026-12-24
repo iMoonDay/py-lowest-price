@@ -1,4 +1,4 @@
-export {}
+import { installTooltips, setTip } from './tooltip.ts'
 
 const input = document.querySelector('input')!
 const openSite = document.querySelector<HTMLAnchorElement>('#open')!
@@ -40,11 +40,13 @@ async function change(token: string) {
   }
 }
 
+installTooltips(document.body)
 if (location.hash === '#steam') {
   openSite.href = 'steam://openurl_external/' + openSite.href
   openSite.target = '_top'
-  openSite.title = '在默认浏览器打开 SteamPY'
+  setTip(openSite, '在默认浏览器打开 SteamPY')
 } else {
+  setTip(openSite, '在新窗口打开 SteamPY')
   openSite.onclick = (event) => {
     event.preventDefault()
     window.open(openSite.href, '_blank', 'noopener,noreferrer,popup,width=1160,height=800')

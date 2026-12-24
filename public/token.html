@@ -1,18 +1,19 @@
 <!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
+<meta name="color-scheme" content="dark">
 <title>SteamPY Token 设置</title>
 <style>
+  :root { color-scheme: dark; background: transparent }
   body {
     margin: 0;
     padding-top: 10px;
-    background: #192f42;
-    color-scheme: dark;
+    background: transparent;
     color: #edf7ff;
     font: 13px/20px 'Segoe UI', 'Microsoft YaHei', sans-serif;
   }
-  div { display: flex; align-items: center; gap: 8px }
-  div + div { margin-top: 7px }
+  .row { display: flex; align-items: center; gap: 8px }
+  .row + .row { margin-top: 7px }
   span { color: #ffce7d; font-size: 12px }
   #open { margin-left: auto; text-decoration: none }
   input, button { font: inherit; border: 0; border-radius: 3px }
@@ -21,7 +22,7 @@
     min-width: 0;
     padding: 5px 8px;
     border: 1px solid #47677f;
-    background: #0f2131;
+    background: rgb(6 17 28 / 55%);
     color: inherit;
   }
   input::placeholder { color: #8baabd }
@@ -32,13 +33,13 @@
   a:hover, button:hover { filter: brightness(1.2) }
   button:disabled { opacity: .6; cursor: default }
 </style>
-<div>
+<div class="row">
   <label for="token">SteamPY Token</label>
   <span role="status"></span>
-  <a id="open" href="https://steampy.com/cdKey/cdKey" target="_blank" rel="noopener noreferrer" title="在新窗口打开 SteamPY">获取</a>
+  <a id="open" href="https://steampy.com/cdKey/cdKey" target="_blank" rel="noopener noreferrer">获取</a>
   <button id="clear" hidden>清除</button>
 </div>
-<div>
+<div class="row">
   <input id="token" type="password" autocomplete="off" placeholder="选填" spellcheck="false">
   <button id="save" disabled>保存</button>
 </div>
